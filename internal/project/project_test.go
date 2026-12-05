@@ -105,3 +105,61 @@ func TestDetectWorktrees(t *testing.T) {
 		t.Fatalf("siblings %q", sib)
 	}
 }
+
+// A project reached through another spelling of its path (a symlink, a
+// junction or a Windows short name) must be recognised as the same project
+// in the same place inside its repository.
+func TestDetectThroughAliasedPath(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base := filepath.Join(t.TempDir(), "a-long-folder-name")
+	repo := filepath.Join(base, "repo")
+	game := filepath.Join(repo, "Game")
+	makeProject(t, game)
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+	runGit(t, repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init")
+	wt := filepath.Join(repo, ".cindy-worktrees", "a")
+	runGit(t, repo, "worktree", "add", "-q", wt, "-b", "a")
+
+	direct, err := Detect(game)
+	if err != nil || direct.Git == nil {
+		t.Fatalf("detect: %v", err)
+	}
+	aliases := aliasPaths(t, base)
+	if len(aliases) == 0 {
+		t.Skip("cannot make another path to the same folder here")
+	}
+	for kind, alias := range aliases {
+		t.Run(kind, func(t *testing.T) {
+			for _, sub := range []string{"repo/Game", "repo/.cindy-worktrees/a/Game"} {
+				in := filepath.Join(alias, filepath.FromSlash(sub))
+				got, err := Detect(in)
+				if err != nil || got.Git == nil {
+					t.Fatalf("%s: detect: %v", in, err)
+				}
+				if got.Git.RelPath != "Game" {
+					t.Errorf("%s: RelPath %q, want Game", in, got.Git.RelPath)
+				}
+				if !SamePath(got.Git.MainRoot, direct.Root) {
+					t.Errorf("%s: MainRoot %q, want %q", in, got.Git.MainRoot, direct.Root)
+				}
+				if got.RepoKey() != direct.RepoKey() {
+					t.Errorf("%s: RepoKey %q, want %q", in, got.RepoKey(), direct.RepoKey())
+				}
+				for _, s := range got.SiblingRoots() {
+					if SamePath(s, got.Root) {
+						t.Errorf("%s: lists itself as a sibling (%s)", in, s)
+					}
+				}
+				if n := len(got.SiblingRoots()); n != 1 {
+					t.Errorf("%s: %d siblings %v, want 1", in, n, got.SiblingRoots())
+				}
+			}
+			if a, _ := Detect(filepath.Join(alias, "repo", "Game")); a != nil && !SamePath(a.Root, direct.Root) {
+				t.Errorf("same folder, different keys: %q and %q", a.Root, direct.Root)
+			}
+		})
+	}
+}

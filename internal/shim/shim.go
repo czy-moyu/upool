@@ -190,6 +190,7 @@ func Run(argv []string) int {
 	if err != nil {
 		return fail(a, "UPOOL_PROJECT", 2, err.Error())
 	}
+	root = info.Root // resolved: one spelling per folder, as git and the editor see it
 	isMain := info.Git != nil && info.Git.IsMain && len(info.Git.Worktrees) > 0
 	if isMain {
 		switch {

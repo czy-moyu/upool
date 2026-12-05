@@ -93,6 +93,7 @@ func Detect(root string) (*Info, error) {
 	if !IsProjectRoot(abs) {
 		return nil, fmt.Errorf("%s is not a Unity project (needs Assets/ and ProjectSettings/)", abs)
 	}
+	abs = Canonical(abs)
 	info := &Info{Root: abs}
 	info.Version, _ = ReadEditorVersion(abs)
 	info.Git = detectGit(abs)
