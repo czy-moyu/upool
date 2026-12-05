@@ -1,0 +1,20 @@
+{
+  "name": "io.github.czy-moyu.upool",
+  "version": "0.1.0",
+  "displayName": "upool Headless Helpers",
+  "description": "Optional companion of the upool CLI (https://github.com/czy-moyu/upool). In editors upool starts headless (-batchmode) it compiles shaders synchronously, so the first screenshot is never a cyan placeholder, and caps the Play mode frame rate (upool passes -upoolTargetFps). It does nothing in editors you open yourself.",
+  "unity": "2021.3",
+  "keywords": [
+    "ai",
+    "agents",
+    "automation",
+    "batchmode",
+    "pipeline"
+  ],
+  "author": {
+    "name": "czy-moyu",
+    "url": "https://github.com/czy-moyu"
+  },
+  "license": "MIT",
+  "documentationUrl": "https://github.com/czy-moyu/upool#unity-package"
+}
