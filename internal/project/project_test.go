@@ -94,14 +94,16 @@ func TestDetectWorktrees(t *testing.T) {
 	if other.Git == nil || other.Git.IsMain {
 		t.Fatalf("worktree git info %+v", other.Git)
 	}
-	if !SamePath(other.Git.MainRoot, game) {
+	// Detect resolves symlinks and short names (CI temp folders have both),
+	// so compare with the resolved root, not the path this test built.
+	if !SamePath(other.Git.MainRoot, main.Root) {
 		t.Fatalf("MainRoot %q", other.Git.MainRoot)
 	}
 	if main.RepoKey() != other.RepoKey() {
 		t.Fatal("worktrees of one repo must share a RepoKey")
 	}
 	sib := other.SiblingRoots()
-	if len(sib) != 1 || !SamePath(sib[0], game) {
+	if len(sib) != 1 || !SamePath(sib[0], main.Root) {
 		t.Fatalf("siblings %q", sib)
 	}
 }
