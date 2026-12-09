@@ -9,7 +9,7 @@
 - **每个 git worktree 有自己的 Unity 编辑器。** agent 在自己的 worktree 里照常运行 `unity command …`，upool 把命令路由到这个 worktree 的编辑器，第一次使用时自动启动。
 - **编辑器以无界面方式运行**（`-batchmode`，使用真实 GPU）：Play 模式、物理、Game 视图截图（包括 Screen Space Overlay UI）都能用，不需要窗口。
 - **整机上限**（默认 5 个）控制内存。池满时，会停掉一个闲置且不在 Play 模式的编辑器腾出位置；否则命令排队等待。
-- **新 worktree 热启动。** `Library` 文件夹从闲置的兄弟 worktree（或快照）复制过来，新 worktree 大约 20 秒就能启动，不用重新导入全部资源。
+- **新 worktree 热启动。** 从闲置的兄弟 worktree 或快照中，挑提交和新 worktree 最接近的那个复制 `Library`，新 worktree 大约 20 秒就能启动，不用重新导入全部资源。快照按分支保存，并会自动更新。
 - **主检出目录留给你。** 默认拒绝 agent 在主检出目录使用编辑器，你自己打开的编辑器不会被动到。
 
 upool 适用于任何使用 Unity Pipeline 包（`com.unity.pipeline`）的 Unity 项目，不依赖任何特定的 agent 或应用。
@@ -85,7 +85,7 @@ unity command "capture game_view" --output-path shot.png --width 1080 --height 1
 | `upool restart [path]` | 停止后重新启动 |
 | `upool log [path] [--errors] [-n N]` | 查看编辑器日志的末尾，或只看编译错误 |
 | `upool gc [--all]` | 停止超过 `idleTimeoutMinutes` 未使用的编辑器（每隔几分钟也会自动运行） |
-| `upool seed [path] [--from DIR] [--info]` | 把一个已关闭 worktree 的 `Library` 做成快照，作为新 worktree 的热启动来源 |
+| `upool seed [path] [--from DIR] [--info]` | 把一个已关闭 worktree 的 `Library` 存为快照，供新 worktree 使用；`--info` 列出快照，以及新 worktree 会从哪里复制 |
 | `upool doctor [path]` | 检查安装和项目，并解释问题 |
 | `upool config list\|get\|set` | 整机设置 |
 | `upool shim install\|uninstall\|status` | 管理 `unity` 垫片 |
@@ -104,7 +104,7 @@ unity command "capture game_view" --output-path shot.png --width 1080 --height 1
   "editorMode": "headless",
   "targetFps": 60,
   "captureWarmup": true,
-  "seed": { "sources": ["worktrees", "snapshot"], "exclude": ["Bee", "EditorInstance.json"] },
+  "seed": { "sources": ["worktrees", "snapshot"], "exclude": ["Bee", "BuildCache", "PlayerDataCache", "EditorInstance.json"], "autoSnapshotHours": 6, "maxSnapshots": 6 },
   "readyTimeoutSeconds": 1800
 }
 ```
@@ -116,8 +116,11 @@ unity command "capture game_view" --output-path shot.png --width 1080 --height 1
 | `editorMode` | `headless`（带 GPU 的批处理模式）或 `gui`。 |
 | `targetFps` | 无界面编辑器中 Play 模式的帧率上限，游戏自己没设置时生效（需要 Unity 包）。不设的话 Play 模式会全速运行。`0` 表示不管。 |
 | `captureWarmup` | 无界面编辑器第一次截图前先截一张丢弃；截图出现青色占位画面时重新截。 |
-| `seed.sources` | 新 worktree 的 `Library` 来源，按顺序：`worktrees`（闲置的兄弟 worktree）和 `snapshot`（`upool seed` 生成的快照）。 |
+| `seed.sources` | 新 worktree 的 `Library` 可以来自哪里：`worktrees`（闲置的兄弟 worktree）和 `snapshot`（快照）。和新 worktree 的提交相差文件最少的来源优先；相同时按这里的顺序。 |
 | `seed.exclude` | 不复制的 `Library` 顶层条目。 |
+| `seed.autoSnapshotHours` | upool 启动的编辑器正常停止后，如果最接近的快照已超过这么多小时，或者没有接近的快照（另一个分支），就在后台保存它的 `Library`。默认 6；`0` 关闭自动快照。 |
+| `seed.maxSnapshots` | 每个仓库最多保留的快照数，默认 6，超出时删除最久没用的。每份大约和一个 `Library` 文件夹一样大。 |
+| `seed.replaceWithinFiles` | 新快照和最接近的已有快照相差不超过这么多文件（默认 1000）时替换它，否则另存一份。 |
 | `editorArgs` | 额外的编辑器命令行参数。 |
 | `readyTimeoutSeconds` | 等待编辑器就绪的最长时间（首次导入可能比较久）。 |
 
@@ -163,6 +166,14 @@ unity command "capture game_view" --output-path shot.png --width 1080 --height 1
 ```json
 "io.github.czy-moyu.upool": "https://github.com/czy-moyu/upool.git?path=/unity-package"
 ```
+
+## 快照和分支
+
+分支之间差别很大时（比如每个分支一种玩法），从别的分支复制来的 `Library` 省不了多少时间。所以 upool 为每个仓库保留多份快照，一般每个长期分支一份，新 worktree 复制提交和自己最接近的那份：
+
+- 在已关闭的 worktree（或者关掉编辑器后的主检出目录）运行 `upool seed`，保存它的 `Library`：同一分支的快照会被更新，新分支会多存一份。
+- upool 启动的编辑器正常停止时（闲置超时、`upool down`、腾位置），会自动做同样的事，每份快照最多每 `autoSnapshotHours` 小时更新一次。复制在后台进行；这期间要为这个 worktree 启动编辑器会先等它完成。记录在 upool 文件夹的 `logs/snapshots.log`。
+- `upool seed --info` 列出快照，并按相差文件数排出新 worktree 会从哪里复制。
 
 ## 注意事项
 

@@ -220,6 +220,7 @@ func (m *Manager) launch(t Target, mode string) error {
 		release()
 		return newErr("UPOOL_EDITOR_MISSING", 6, "editor binary not found at %s", exe)
 	}
+	m.waitSnapshot(root)
 	if seed.Needed(root) {
 		m.seedLibrary(t)
 	}
@@ -276,9 +277,16 @@ func (m *Manager) seedLibrary(t Target) {
 		return
 	}
 	src := cands[0]
-	m.say("copying a warm Library from %s (%s)…", src.Library, src.Kind)
+	what := src.Kind
+	if src.Branch != "" {
+		what += " of " + src.Branch
+	}
+	if src.Distance >= 0 {
+		what += fmt.Sprintf(", %d files differ", src.Distance)
+	}
+	m.say("copying a warm Library from %s (%s)…", src.Library, what)
 	start := time.Now()
-	if err := seed.Copy(src.Library, filepath.Join(t.Info.Root, "Library"), t.Cfg.Seed.Exclude, m.Out); err != nil {
+	if err := seed.Fill(t.Info, src, t.Info.Root, t.Cfg.Seed.Exclude, m.Out); err != nil {
 		m.say("Library copy failed, importing from scratch instead: %v", err)
 		return
 	}
@@ -455,7 +463,7 @@ func (m *Manager) evictOne(candidates []pool.Entry) bool {
 		if !claimed {
 			continue
 		}
-		if err := m.stop(c, StopOptions{}); err != nil {
+		if err := m.stop(c, StopOptions{Snapshot: true}); err != nil {
 			_ = pool.Update(func(r *pool.Registry) error {
 				if e := r.Editors[key]; e != nil {
 					e.State = pool.StateRunning
@@ -476,6 +484,9 @@ type StopOptions struct {
 	Save    bool // save them before quitting
 	Discard bool // drop them
 	Force   bool // kill the editor if it does not quit on its own
+	// Snapshot saves the Library as a snapshot in the background once the
+	// editor has quit cleanly, if one is due (seed.autoSnapshotHours).
+	Snapshot bool
 }
 
 // Stop stops the editor of root.
@@ -542,6 +553,9 @@ func (m *Manager) stop(e pool.Entry, o StopOptions) error {
 		}
 		if waitExit(e.PID, wait) {
 			remove()
+			if quitErr == nil && o.Snapshot && e.Managed {
+				m.requestSnapshot(e.Root)
+			}
 			return nil
 		}
 	}
@@ -557,6 +571,66 @@ func (m *Manager) stop(e pool.Entry, o StopOptions) error {
 		return newErr("UPOOL_STOP_REFUSED", 6, "the editor for %s did not quit: %v\n(upool down --save saves unsaved changes first, --discard drops them, --force kills the editor)", e.Root, quitErr)
 	}
 	return newErr("UPOOL_STOP_TIMEOUT", 6, "the editor for %s is still running after quit; use --force to kill it", e.Root)
+}
+
+// requestSnapshot starts `upool seed --auto` for root in the background when
+// an automatic snapshot is due. The copy outlives this process.
+func (m *Manager) requestSnapshot(root string) {
+	info, err := project.Detect(root)
+	if err != nil {
+		return
+	}
+	cfg, _, err := config.LoadProject(root)
+	if err != nil {
+		return
+	}
+	commit, _ := info.Head()
+	if !seed.AutoDue(info, commit, cfg) {
+		return
+	}
+	if err := startHelper([]string{"seed", "--auto", "--quiet", root}, root, m.Machine.Spawn); err != nil {
+		m.say("could not start a background snapshot: %v", err)
+		return
+	}
+	m.say("saving the Library of %s as a snapshot in the background", root)
+}
+
+// startHelper runs the upool CLI detached, so it survives the caller's job.
+func startHelper(args []string, dir, spawn string) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe := self
+	if b := strings.TrimSuffix(strings.ToLower(filepath.Base(self)), ".exe"); b == "unity" {
+		exe = filepath.Join(filepath.Dir(self), "upool"+filepath.Ext(self))
+		if _, err := os.Stat(exe); err != nil {
+			return proc.StartBackground(self, args, append(os.Environ(), "UPOOL_AS=upool"))
+		}
+	}
+	// A process started through WMI does not inherit our environment, so a
+	// custom UPOOL_HOME rules that route out.
+	if os.Getenv("UPOOL_HOME") != "" {
+		if _, err := proc.StartDetached(exe, args, dir, "direct"); err == nil {
+			return nil
+		}
+		return proc.StartBackground(exe, args, os.Environ())
+	}
+	_, err = proc.StartDetached(exe, args, dir, spawn)
+	return err
+}
+
+// waitSnapshot waits while a background snapshot reads root's Library.
+func (m *Manager) waitSnapshot(root string) {
+	deadline := time.Now().Add(20 * time.Minute)
+	said := false
+	for seed.Busy(root) && time.Now().Before(deadline) {
+		if !said {
+			m.say("waiting for the background snapshot of this worktree's Library to finish…")
+			said = true
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 func waitExit(pid int, d time.Duration) bool {
@@ -663,7 +737,7 @@ func (m *Manager) GC(idle time.Duration, all, force bool) GCReport {
 			rep.Kept = append(rep.Kept, v.Root)
 			continue
 		}
-		if err := m.Stop(v.Root, StopOptions{Force: force}); err != nil {
+		if err := m.Stop(v.Root, StopOptions{Force: force, Snapshot: !force}); err != nil {
 			rep.Kept = append(rep.Kept, v.Root+" ("+err.Error()+")")
 			continue
 		}

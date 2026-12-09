@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"text/tabwriter"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/czy-moyu/upool/internal/pool"
 	"github.com/czy-moyu/upool/internal/proc"
 	"github.com/czy-moyu/upool/internal/project"
-	"github.com/czy-moyu/upool/internal/seed"
 )
 
 func cmdUp(args []string) error {
@@ -80,7 +78,9 @@ func cmdDown(args []string) error {
 		fmt.Printf("no editor is running for %s\n", t.Info.Root)
 		return nil
 	}
-	if err := mgr.Stop(t.Info.Root, stopOptions(o)); err != nil {
+	so := stopOptions(o)
+	so.Snapshot = !so.Force // a clean stop may refresh this branch's snapshot
+	if err := mgr.Stop(t.Info.Root, so); err != nil {
 		return err
 	}
 	fmt.Printf("stopped the editor for %s\n", t.Info.Root)
@@ -306,51 +306,6 @@ func cmdStatus(args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\n", r.Root, state, play, r.PID, mem, idle, r.Calls)
 	}
 	return tw.Flush()
-}
-
-func cmdSeed(args []string) error {
-	o, err := parse(args, "--info --quiet", "--from")
-	if err != nil {
-		return err
-	}
-	t, _, err := target(o.pos, false)
-	if err != nil {
-		return err
-	}
-	mgr, err := newManager(o.has("--quiet"))
-	if err != nil {
-		return err
-	}
-	if o.has("--info") {
-		fmt.Println("snapshot:", seed.SnapshotDir(t.Info))
-		cands := seed.Candidates(t.Info, t.Cfg, mgr.IsOpen)
-		if len(cands) == 0 {
-			fmt.Println("no usable seed right now (no closed sibling worktree with a Library, no snapshot)")
-		}
-		for i, c := range cands {
-			fmt.Printf("%d. %-8s %s (%s)\n", i+1, c.Kind, c.Library, c.ModTime.Format("2006-01-02 15:04"))
-		}
-		return nil
-	}
-	from := t.Info.Root
-	if v := o.vals["--from"]; v != "" {
-		if from, err = filepath.Abs(v); err != nil {
-			return err
-		}
-	}
-	if !seed.HasLibrary(from) {
-		return fmt.Errorf("%s has no imported Library to snapshot", from)
-	}
-	if mgr.IsOpen(from) {
-		return fmt.Errorf("%s is open in an editor; close it (or `upool down`) first, a Library in use may be mid-write", from)
-	}
-	start := time.Now()
-	dst, err := seed.Snapshot(t.Info, filepath.Join(from, "Library"), t.Cfg.Seed.Exclude, mgr.Out)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("snapshot updated in %s: %s\n", time.Since(start).Round(time.Second), dst)
-	return nil
 }
 
 func cmdConfig(args []string) error {

@@ -361,6 +361,31 @@ func TestE2E(t *testing.T) {
 		}
 	})
 
+	t.Run("a clean stop saves a snapshot in the background", func(t *testing.T) {
+		h.t = t
+		// b was stopped cleanly to make room for d, which starts an
+		// automatic snapshot of b's Library.
+		deadline := time.Now().Add(5 * time.Minute)
+		for {
+			metas, _ := filepath.Glob(filepath.Join(h.home, "snapshots", "*", "*", "snapshot.json"))
+			busy, _ := filepath.Glob(filepath.Join(h.home, "snapshotting", "*.pid"))
+			if len(metas) > 0 && len(busy) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				log, _ := os.ReadFile(filepath.Join(h.home, "logs", "snapshots.log"))
+				t.Fatalf("no automatic snapshot after b stopped (metas %v, busy %v)\n%s", metas, busy, log)
+			}
+			time.Sleep(2 * time.Second)
+		}
+		h.git("worktree", "add", "-q", filepath.Join(h.repo, ".cindy-worktrees", "e"), "-b", "wt-e")
+		r := h.upoolCmd("e", nil, "seed", "--info")
+		if r.code != 0 || !strings.Contains(r.stdout, "wt-b @") || !strings.Contains(r.stdout, "(auto)") || !strings.Contains(r.stdout, "snapshot") || !strings.Contains(r.stdout, "0 files differ") {
+			t.Fatalf("seed --info should list b's automatic snapshot at distance 0: %s", r)
+		}
+		t.Logf("%s", r.stdout)
+	})
+
 	t.Run("unsaved changes block a stop until saved", func(t *testing.T) {
 		h.t = t
 		dirty := `UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/Main.unity"); new UnityEngine.GameObject("E2EDirty"); UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene()); return "dirty";`

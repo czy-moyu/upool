@@ -120,10 +120,26 @@ func SamePath(a, b string) bool { return Key(a) == Key(b) }
 // SiblingRoots returns the project root inside every other work tree of the
 // same repository that exists on disk. The main work tree comes first.
 func (i *Info) SiblingRoots() []string {
+	var out []string
+	for _, s := range i.Siblings() {
+		out = append(out, s.Root)
+	}
+	return out
+}
+
+// Sibling is the project inside another work tree of the same repository.
+type Sibling struct {
+	Root   string // project root inside that work tree
+	Head   string // commit checked out there
+	Branch string // branch checked out there, "" when detached
+}
+
+// Siblings is SiblingRoots with the commit and branch of each work tree.
+func (i *Info) Siblings() []Sibling {
 	if i.Git == nil {
 		return nil
 	}
-	var out []string
+	var out []Sibling
 	for _, wt := range i.Git.Worktrees {
 		if wt.Bare {
 			continue
@@ -132,9 +148,23 @@ func (i *Info) SiblingRoots() []string {
 		if SamePath(r, i.Root) || !IsProjectRoot(r) {
 			continue
 		}
-		out = append(out, r)
+		out = append(out, Sibling{Root: r, Head: wt.Head, Branch: wt.Branch})
 	}
 	return out
+}
+
+// Head returns the commit and branch checked out in the project's own work
+// tree ("" when unknown or detached).
+func (i *Info) Head() (commit, branch string) {
+	if i.Git == nil {
+		return "", ""
+	}
+	for _, wt := range i.Git.Worktrees {
+		if SamePath(wt.Path, i.Git.TopLevel) {
+			return wt.Head, wt.Branch
+		}
+	}
+	return "", ""
 }
 
 // RepoKey identifies the repository (or the project itself without git).
@@ -210,8 +240,13 @@ func ParseWorktrees(s string) []Worktree {
 	return out
 }
 
+// Git runs git in dir and returns its output. It never opens a console
+// window, so it is safe in background helpers.
+func Git(dir string, args ...string) (string, error) { return git(dir, args...) }
+
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	hideWindow(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

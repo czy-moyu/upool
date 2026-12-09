@@ -246,19 +246,53 @@ type SeedConfig struct {
 	Sources []string `json:"sources"`
 	// Exclude lists top-level Library entries that are not copied.
 	Exclude []string `json:"exclude"`
+	// AutoSnapshotHours: when an editor upool started stops cleanly (idle
+	// timeout, eviction, upool down), its Library is saved as the snapshot
+	// for its code unless the closest snapshot is younger than this. 0 turns
+	// automatic snapshots off.
+	AutoSnapshotHours *int `json:"autoSnapshotHours,omitempty"`
+	// MaxSnapshots caps the snapshots kept per repository; the least recently
+	// used go first.
+	MaxSnapshots int `json:"maxSnapshots,omitempty"`
+	// ReplaceWithinFiles: a new snapshot replaces the closest existing one
+	// when their commits differ in at most this many files; otherwise it is
+	// kept next to it (typically: another long-lived branch).
+	ReplaceWithinFiles int `json:"replaceWithinFiles,omitempty"`
 }
+
+// AutoHours is AutoSnapshotHours with its default applied.
+func (s SeedConfig) AutoHours() int {
+	if s.AutoSnapshotHours == nil {
+		return defaultAutoSnapshotHours
+	}
+	if *s.AutoSnapshotHours < 0 {
+		return 0
+	}
+	return *s.AutoSnapshotHours
+}
+
+const (
+	defaultAutoSnapshotHours  = 6
+	defaultMaxSnapshots       = 6
+	defaultReplaceWithinFiles = 1000
+)
 
 // DefaultProject returns the defaults written by `upool init`.
 func DefaultProject() Project {
 	t := true
 	return Project{
-		Version:             1,
-		MainWorktree:        MainDeny,
-		AutoStart:           &t,
-		EditorMode:          ModeHeadless,
-		TargetFPS:           60,
-		CaptureWarmup:       &t,
-		Seed:                SeedConfig{Sources: []string{"worktrees", "snapshot"}, Exclude: []string{"Bee", "EditorInstance.json"}},
+		Version:       1,
+		MainWorktree:  MainDeny,
+		AutoStart:     &t,
+		EditorMode:    ModeHeadless,
+		TargetFPS:     60,
+		CaptureWarmup: &t,
+		Seed: SeedConfig{
+			Sources:            []string{"worktrees", "snapshot"},
+			Exclude:            []string{"Bee", "BuildCache", "PlayerDataCache", "EditorInstance.json"},
+			MaxSnapshots:       defaultMaxSnapshots,
+			ReplaceWithinFiles: defaultReplaceWithinFiles,
+		},
 		ReadyTimeoutSeconds: 1800,
 	}
 }
@@ -290,6 +324,12 @@ func (p *Project) fillDefaults() {
 	}
 	if p.Seed.Exclude == nil {
 		p.Seed.Exclude = d.Seed.Exclude
+	}
+	if p.Seed.MaxSnapshots <= 0 {
+		p.Seed.MaxSnapshots = defaultMaxSnapshots
+	}
+	if p.Seed.ReplaceWithinFiles <= 0 {
+		p.Seed.ReplaceWithinFiles = defaultReplaceWithinFiles
 	}
 	if p.ReadyTimeoutSeconds <= 0 {
 		p.ReadyTimeoutSeconds = d.ReadyTimeoutSeconds

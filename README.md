@@ -9,7 +9,7 @@ When several AI coding agents work on one Unity project at the same time, they a
 - **Every git worktree gets its own Unity editor.** An agent working in its worktree simply runs `unity command …`; upool routes the call to that worktree's editor and starts one on first use.
 - **Editors run headless** (`-batchmode` with a real GPU): Play mode, physics and Game view screenshots, Screen Space Overlay UI included, all work without a window.
 - **A machine-wide cap** (default 5) keeps memory in check. When the pool is full, an editor that has been idle and outside Play mode is stopped to make room; otherwise the call waits in line.
-- **New worktrees start warm.** The `Library` folder is copied from an idle sibling worktree (or a snapshot), so a fresh worktree starts in about 20 seconds instead of reimporting everything.
+- **New worktrees start warm.** The `Library` folder is copied from whichever idle sibling worktree or snapshot is closest to the new worktree's commit, so a fresh worktree starts in about 20 seconds instead of reimporting everything. Snapshots are kept per branch and refreshed automatically.
 - **The main checkout stays yours.** Agents are refused there by default; your own editor is never touched.
 
 upool works with any Unity project that uses the Unity Pipeline package (`com.unity.pipeline`). It has no runtime dependency on any particular agent or app.
@@ -85,7 +85,7 @@ Apps that create a worktree per conversation (for example under `<repo>/.cindy-w
 | `upool restart [path]` | Stop and start again |
 | `upool log [path] [--errors] [-n N]` | Show the end of an editor's log, or just its compile errors |
 | `upool gc [--all]` | Stop editors unused for `idleTimeoutMinutes` (also runs on its own every few minutes) |
-| `upool seed [path] [--from DIR] [--info]` | Snapshot a closed worktree's `Library` as the warm start for new worktrees |
+| `upool seed [path] [--from DIR] [--info]` | Save a closed worktree's `Library` as a snapshot for new worktrees; `--info` lists snapshots and what a new worktree would copy |
 | `upool doctor [path]` | Check the installation and a project, and explain problems |
 | `upool config list\|get\|set` | Machine settings |
 | `upool shim install\|uninstall\|status` | Manage the `unity` shim |
@@ -104,7 +104,7 @@ Apps that create a worktree per conversation (for example under `<repo>/.cindy-w
   "editorMode": "headless",
   "targetFps": 60,
   "captureWarmup": true,
-  "seed": { "sources": ["worktrees", "snapshot"], "exclude": ["Bee", "EditorInstance.json"] },
+  "seed": { "sources": ["worktrees", "snapshot"], "exclude": ["Bee", "BuildCache", "PlayerDataCache", "EditorInstance.json"], "autoSnapshotHours": 6, "maxSnapshots": 6 },
   "readyTimeoutSeconds": 1800
 }
 ```
@@ -116,8 +116,11 @@ Apps that create a worktree per conversation (for example under `<repo>/.cindy-w
 | `editorMode` | `headless` (batch mode with GPU) or `gui`. |
 | `targetFps` | Play mode frame-rate cap in headless editors, applied when the game sets none (needs the Unity package). Without it, Play mode runs as fast as it can. `0` leaves it alone. |
 | `captureWarmup` | Before the first screenshot in a headless editor, take a throw-away one, and capture again when a screenshot shows placeholder cyan. |
-| `seed.sources` | Where a new worktree's `Library` comes from, in order: `worktrees` (an idle sibling) and `snapshot` (made with `upool seed`). |
+| `seed.sources` | Where a new worktree's `Library` may come from: `worktrees` (an idle sibling) and `snapshot`. The source whose commit differs from the new worktree's in the fewest files wins; this order breaks ties. |
 | `seed.exclude` | Top-level `Library` entries that are not copied. |
+| `seed.autoSnapshotHours` | When an editor upool started stops cleanly, its `Library` is saved in the background if the closest snapshot is older than this many hours, or if no snapshot is close (another branch). Default 6; `0` turns automatic snapshots off. |
+| `seed.maxSnapshots` | Snapshots kept per repository, default 6; the least recently used go first. Each is about the size of a `Library` folder. |
+| `seed.replaceWithinFiles` | A new snapshot replaces the closest existing one when their commits differ in at most this many files (default 1000); otherwise it is kept beside it. |
 | `editorArgs` | Extra editor command-line arguments. |
 | `readyTimeoutSeconds` | How long to wait for an editor to become ready (a first import can take a while). |
 
@@ -163,6 +166,14 @@ The optional package `io.github.czy-moyu.upool` (in [`unity-package/`](unity-pac
 ```json
 "io.github.czy-moyu.upool": "https://github.com/czy-moyu/upool.git?path=/unity-package"
 ```
+
+## Snapshots and branches
+
+When branches differ a lot (say, one game mode per branch), a `Library` from another branch saves little. upool therefore keeps several snapshots per repository, usually one per long-lived branch, and a new worktree copies the one whose commit is closest to its own:
+
+- `upool seed` in a closed worktree (or the main checkout, with your editor closed) saves its `Library`. It refreshes the snapshot of the same branch, or adds one for a new branch.
+- Editors upool started do the same on their own when they stop cleanly (idle timeout, `upool down`, making room), at most every `autoSnapshotHours` per snapshot. The copy runs in the background; an editor starting for that worktree meanwhile waits for it. See `logs/snapshots.log` in upool's folder.
+- `upool seed --info` lists the snapshots and ranks what a new worktree would copy, with the number of files that differ.
 
 ## Good to know
 
