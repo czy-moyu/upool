@@ -121,7 +121,7 @@ func Snapshots(info *project.Info) []Slot {
 			_ = json.Unmarshal(data, &s.Meta)
 		}
 		if s.Meta.Created.IsZero() {
-			s.Meta.Created = modTime(filepath.Join(s.Library(), marker))
+			s.Meta.Created = modTime(s.Library())
 		}
 		out = append(out, s)
 	}
@@ -146,7 +146,7 @@ func migrateLegacy(dir string) {
 	if err := os.Rename(lib, filepath.Join(slot, "Library")); err != nil {
 		return
 	}
-	_ = writeMeta(slot, Meta{Created: modTime(filepath.Join(slot, "Library", marker))})
+	_ = writeMeta(slot, Meta{Created: modTime(filepath.Join(slot, "Library"))})
 }
 
 func writeMeta(dir string, m Meta) error {
