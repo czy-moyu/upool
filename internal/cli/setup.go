@@ -249,6 +249,8 @@ func checkShim(c *checker) {
 		c.warn("no `unity` on this shell's PATH; add %s (upool shim install --add-to-path) and restart your agent app", bin)
 	case sameFile(found, shimPath):
 		c.ok("`unity` runs the upool shim (%s)", found)
+	case sameFile(firstOnPersistedPath(shimNames()[0]), shimPath):
+		c.ok("the shim is first on the saved PATH; this shell still finds %s, so restart terminals and your agent app that were open before it was installed", found)
 	default:
 		c.warn("`unity` on this PATH is %s, not the shim in %s. Put %s first on PATH (upool shim install --add-to-path) and restart the app that runs your agents.", found, bin, bin)
 	}
@@ -413,7 +415,7 @@ func cmdShim(args []string) error {
 			if first := firstOnPersistedPath(shimNames()[0]); first != "" && !sameFile(first, filepath.Join(bin, shimNames()[0])) {
 				fmt.Printf("warning: %s still comes before the shim on PATH (probably the system PATH); move %s ahead of it\n", first, bin)
 			}
-		} else {
+		} else if !sameFile(firstOnPersistedPath(shimNames()[0]), filepath.Join(bin, shimNames()[0])) {
 			fmt.Printf("\nPut %s first on PATH so agents run the shim:\n  upool shim install --add-to-path\n", bin)
 		}
 		return nil
