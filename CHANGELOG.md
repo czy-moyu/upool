@@ -10,4 +10,5 @@ First version.
 - Headless editors started outside the agent's process job (Windows: breakaway, then WMI).
 - Detection of placeholder frames in Game view screenshots.
 - `upool` commands: init, status, up, down, restart, log, gc, seed, doctor, config, shim.
+- `upool init --local`: settings in `.git/upool.json`, shared by every branch and worktree without a commit.
 - Optional Unity package: synchronous shader compilation and Play mode frame cap in headless editors.

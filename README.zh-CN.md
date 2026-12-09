@@ -60,6 +60,8 @@ upool init --with-package   # 同时加入可选的 Unity 包（推荐）
 
 把 `.upool.json` 和更新后的 `AGENTS.md`（如果有 `CLAUDE.md` 也一起）提交，让每个 worktree 都有它们。给 agent 的说明会告诉它在自己的 worktree 里工作、怎么截图，以及 upool 的错误是什么意思。
 
+**不想提交任何东西？** 用 `upool init --local`，设置会写到 `.git/upool.json`。仓库的所有分支和所有 worktree 共用这个文件，它不会进入任何提交，切换分支也不会丢。这种方式不写给 agent 的说明，upool 自己的提示信息会告诉 agent 该怎么做。如果同时存在已提交的 `.upool.json`，以 `.upool.json` 为准。
+
 就这些。之后给每个 agent 一个独立的 git worktree（比如一个任务一个 worktree），让它在里面运行 `unity` 命令：
 
 ```sh

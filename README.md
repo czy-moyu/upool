@@ -60,6 +60,8 @@ upool init --with-package   # also adds the optional Unity package (recommended)
 
 Commit `.upool.json` and the updated `AGENTS.md` (and `CLAUDE.md`, if you have one) so every worktree has them. The agent instructions tell agents to work in their own worktree, how to take screenshots, and what upool's errors mean.
 
+**Not committing anything?** `upool init --local` writes the settings to `.git/upool.json` instead. Every branch and every worktree of the repository shares that file, it is never part of a commit, and switching branches does not remove it. Agent instructions are skipped in this mode; upool's own messages tell agents what to do. A committed `.upool.json` takes precedence over `.git/upool.json`.
+
 That is all. Now give each agent its own git worktree, for example one task per worktree, and let it run `unity` commands from there:
 
 ```sh

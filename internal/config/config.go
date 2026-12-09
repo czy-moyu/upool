@@ -189,8 +189,14 @@ func (m *Machine) Set(key, value string) error {
 	return err
 }
 
-// ProjectFile is the file that opts a Unity project in.
+// ProjectFile is the file that opts a Unity project in. It is committed, so
+// every branch and worktree that contains it is opted in.
 const ProjectFile = ".upool.json"
+
+// RepoFile is the uncommitted alternative: a file in the repository's shared
+// git folder (.git/upool.json), seen by every branch and every worktree of
+// that repository and never part of a commit. A ProjectFile wins over it.
+const RepoFile = "upool.json"
 
 // Main-worktree policies.
 const (
@@ -207,7 +213,9 @@ const (
 
 // Project is the per-project configuration committed as .upool.json.
 type Project struct {
-	Version int `json:"version"`
+	// Source is the file the settings came from ("" for defaults).
+	Source  string `json:"-"`
+	Version int    `json:"version"`
 	// MainWorktree decides what happens when a pooled command is run in the
 	// repository's main worktree (where a person usually has their own editor
 	// open): deny, warn or allow. upool never starts an editor there.
@@ -297,23 +305,87 @@ func (p Project) CaptureWarmupEnabled() bool { return p.CaptureWarmup == nil || 
 // LoadProject reads root/.upool.json. found is false when the file does not
 // exist, which means the project has not opted in.
 func LoadProject(root string) (p Project, found bool, err error) {
-	data, err := os.ReadFile(filepath.Join(root, ProjectFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return DefaultProject(), false, nil
+	paths := []string{filepath.Join(root, ProjectFile)}
+	if common := GitCommonDir(root); common != "" {
+		paths = append(paths, filepath.Join(common, RepoFile))
 	}
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return DefaultProject(), false, err
+		}
+		if err := json.Unmarshal(data, &p); err != nil {
+			return DefaultProject(), true, fmt.Errorf("%s: %w", path, err)
+		}
+		p.fillDefaults()
+		p.Source = path
+		return p, true, nil
+	}
+	return DefaultProject(), false, nil
+}
+
+// RepoConfigPath is where the uncommitted repository-wide settings of the
+// project at root live, or "" when root is not inside a git work tree.
+func RepoConfigPath(root string) string {
+	if common := GitCommonDir(root); common != "" {
+		return filepath.Join(common, RepoFile)
+	}
+	return ""
+}
+
+// GitCommonDir returns the git folder shared by all work trees of the
+// repository containing dir (the main checkout's .git), without running git.
+func GitCommonDir(dir string) string {
+	dir, err := filepath.Abs(dir)
 	if err != nil {
-		return DefaultProject(), false, err
+		return ""
 	}
-	if err := json.Unmarshal(data, &p); err != nil {
-		return DefaultProject(), true, fmt.Errorf("%s: %w", filepath.Join(root, ProjectFile), err)
+	for {
+		dotgit := filepath.Join(dir, ".git")
+		if st, err := os.Stat(dotgit); err == nil {
+			if st.IsDir() {
+				return dotgit
+			}
+			// A linked worktree: .git is a file "gitdir: <repo>/.git/worktrees/<name>",
+			// whose commondir file points back at the shared folder.
+			data, err := os.ReadFile(dotgit)
+			if err != nil {
+				return ""
+			}
+			gitdir := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "gitdir:"))
+			if gitdir == "" {
+				return ""
+			}
+			if !filepath.IsAbs(gitdir) {
+				gitdir = filepath.Join(dir, gitdir)
+			}
+			common := gitdir
+			if c, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
+				common = strings.TrimSpace(string(c))
+				if !filepath.IsAbs(common) {
+					common = filepath.Join(gitdir, common)
+				}
+			}
+			return filepath.Clean(common)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
 	}
-	p.fillDefaults()
-	return p, true, nil
 }
 
 // WriteProject writes root/.upool.json. It refuses to overwrite unless force.
 func WriteProject(root string, p Project, force bool) error {
-	path := filepath.Join(root, ProjectFile)
+	return WriteProjectFile(filepath.Join(root, ProjectFile), p, force)
+}
+
+// WriteProjectFile writes project settings to path. It refuses to overwrite unless force.
+func WriteProjectFile(path string, p Project, force bool) error {
 	if !force {
 		if _, err := os.Stat(path); err == nil {
 			return fmt.Errorf("%s already exists (use --force to overwrite)", path)

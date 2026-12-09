@@ -30,7 +30,7 @@ const PackageName = "io.github.czy-moyu.upool"
 const PackageURL = "https://github.com/czy-moyu/upool.git?path=/unity-package"
 
 func cmdInit(args []string) error {
-	o, err := parse(args, "--with-package --no-agent-doc --force", "")
+	o, err := parse(args, "--with-package --no-agent-doc --force --local", "")
 	if err != nil {
 		return err
 	}
@@ -46,17 +46,27 @@ func cmdInit(args []string) error {
 	if !ok {
 		return fmt.Errorf("%s is not inside a Unity project (no folder with Assets/ and ProjectSettings/ above it)", abs)
 	}
-	_, found, err := config.LoadProject(root)
+	local := o.has("--local")
+	target := filepath.Join(root, config.ProjectFile)
+	if local {
+		if target = config.RepoConfigPath(root); target == "" {
+			return fmt.Errorf("%s is not inside a git repository; --local keeps the settings in the repository's .git folder", root)
+		}
+	}
+	cfg, found, err := config.LoadProject(root)
 	switch {
 	case err != nil && !o.has("--force"):
 		return fmt.Errorf("%v (fix it, or use --force to replace it with the defaults)", err)
-	case found && !o.has("--force"):
-		fmt.Printf("kept      %s (already there)\n", filepath.Join(root, config.ProjectFile))
+	case found && project.SamePath(cfg.Source, target) && !o.has("--force"):
+		fmt.Printf("kept      %s (already there)\n", target)
 	default:
-		if err := config.WriteProject(root, config.DefaultProject(), true); err != nil {
+		if err := config.WriteProjectFile(target, config.DefaultProject(), true); err != nil {
 			return err
 		}
-		fmt.Printf("wrote     %s\n", filepath.Join(root, config.ProjectFile))
+		fmt.Printf("wrote     %s\n", target)
+		if found && !project.SamePath(cfg.Source, target) && local {
+			fmt.Printf("note      %s still takes precedence; delete it to use the repository settings\n", cfg.Source)
+		}
 	}
 
 	if o.has("--with-package") {
@@ -75,7 +85,10 @@ func cmdInit(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !o.has("--no-agent-doc") {
+	if local && !o.has("--no-agent-doc") {
+		fmt.Println("skipped   agent instructions (with --local nothing is committed; upool's own messages guide agents)")
+	}
+	if !local && !o.has("--no-agent-doc") {
 		dir := root
 		if info.Git != nil {
 			dir = info.Git.TopLevel
@@ -106,6 +119,15 @@ func cmdInit(args []string) error {
 	}
 	for _, w := range warnings {
 		fmt.Println("warning: ", w)
+	}
+	if local {
+		fmt.Println(`
+Next:
+  1. Nothing to commit: every branch and worktree of this repository uses these settings.
+  2. Once per computer: upool shim install --add-to-path, then restart your agent app.
+  3. Give each agent its own git worktree; its unity commands start and use that worktree's editor.
+Run 'upool doctor' inside a worktree to check everything.`)
+		return nil
 	}
 	fmt.Println(`
 Next:
@@ -265,9 +287,9 @@ func checkProject(c *checker, cli *unitycli.Client, t editor.Target, found bool)
 	root := t.Info.Root
 	fmt.Printf("\nProject %s\n", root)
 	if !found {
-		c.warn("no %s: upool leaves this project alone (run `upool init`)", config.ProjectFile)
+		c.warn("no %s or .git/%s: upool leaves this project alone (run `upool init`, or `upool init --local` to keep it out of commits)", config.ProjectFile, config.RepoFile)
 	} else {
-		c.ok("%s (editorMode=%s, mainWorktree=%s, autoStart=%v)", config.ProjectFile, t.Cfg.EditorMode, t.Cfg.MainWorktree, t.Cfg.AutoStartEnabled())
+		c.ok("%s (editorMode=%s, mainWorktree=%s, autoStart=%v)", t.Cfg.Source, t.Cfg.EditorMode, t.Cfg.MainWorktree, t.Cfg.AutoStartEnabled())
 	}
 	if project.HasPipeline(root) {
 		c.ok("Unity Pipeline package is in Packages/manifest.json")

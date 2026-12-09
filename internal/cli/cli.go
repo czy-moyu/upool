@@ -27,7 +27,7 @@ Usage:
   upool <command> [arguments]
 
 Set up:
-  init [path]            opt a Unity project in (.upool.json, agent instructions)
+  init [path]            opt a Unity project in (.upool.json, agent instructions; --local: .git/upool.json, nothing to commit)
                            --with-package  also add the optional upool Unity package
                            --no-agent-doc  do not touch AGENTS.md / CLAUDE.md
                            --force         overwrite an existing .upool.json
@@ -213,7 +213,7 @@ func target(pos []string, requireConfig bool) (editor.Target, bool, error) {
 		return editor.Target{}, found, err
 	}
 	if requireConfig && !found {
-		return editor.Target{}, false, fmt.Errorf("%s has no %s; run `upool init` there first", root, config.ProjectFile)
+		return editor.Target{}, false, fmt.Errorf("%s has no %s or .git/%s; run `upool init` (or `upool init --local`) there first", root, config.ProjectFile, config.RepoFile)
 	}
 	info, err := project.Detect(root)
 	if err != nil {
